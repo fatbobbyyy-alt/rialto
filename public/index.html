@@ -1,1 +1,29 @@
-
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rialto</title>
+<meta name="theme-color" content="#09090A">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Rialto">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body class="cl">
+<canvas id="c3"></canvas><div id="intro" class="scr on"><div class="ic" id="ic"></div></div>
+<div id="login" class="scr"><div class="lb"><div class="wm" id="lg1" style="font-size:26px"></div><div class="lt"><h1>Рынок под рукой.<br>Риск только на бумаге.</h1><p class="mu">Реальные котировки, виртуальные фьючерсы и инструменты профессионального анализа.</p></div></div>
+<form id="lf" class="lcard" novalidate><div><h2>Вход в Rialto</h2><p class="mu" style="margin-top:4px">Закрытый доступ. Аккаунты выдаёт администратор.</p></div>
+<div class="f"><label for="u">Логин</label><input id="u" autocomplete="username" autocapitalize="off"></div>
+<div class="f"><label for="pw">Пароль</label><div class="pwr"><input id="pw" type="password" autocomplete="current-password"><button type="button" id="eye" class="ey">Показать</button></div></div>
+<div id="lerr" class="wr" style="min-height:0;padding:0"></div>
+<button class="pri go2" id="lbtn">Войти</button><p class="mu" style="font-size:12px;text-align:center">Нет аккаунта? Обратитесь к администратору</p></form></div>
+<div id="app" class="scr"><div class="top"><div class="wm" id="lg2"></div><nav class="tabs" id="tabs"></nav><div class="sp"></div><div class="hd mo mu">Equity <b id="eq" style="color:var(--tx)"></b></div><button class="avb" id="who" aria-label="Профиль"></button></div>
+<div class="main"><section class="pg on" id="p0"></section><section class="pg fill" id="t"></section><section class="pg" id="p2"></section><section class="pg" id="p3"></section><section class="pg" id="p4"></section><section class="pg" id="p5"></section></div></div>
+<div id="toasts"></div>
+<noscript><p style="padding:20px;color:#fff">Для работы Rialto нужен JavaScript.</p></noscript>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="/app.js"></script>
+</body></html>
