@@ -1,0 +1,20 @@
+{
+  "name": "rialto",
+  "version": "1.0.0",
+  "description": "Rialto — терминал анализа крипторынка с виртуальными фьючерсами и ботом сигналов",
+  "main": "server/index.js",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "DATA_PROVIDER=mock node server/index.js",
+    "keys": "node scripts/gen-keys.js",
+    "start:local": "node --env-file=.env server/index.js"
+  },
+  "dependencies": {
+    "web-push": "^3.6.7",
+    "ws": "^8.18.0"
+  }
+}
