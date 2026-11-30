@@ -1,5 +1,5 @@
 // Service worker: сеть в приоритете (чтобы всегда получать свежий код), офлайн-запасной вариант из кэша, push-уведомления.
-const V = "rialto-v1";
+const V = "rialto-v2";
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x !== V).map((x) => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener("fetch", (e) => {
