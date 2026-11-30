@@ -92,4 +92,16 @@ async function calendar() {
     return rows.filter((x) => x.country === "USD" && (x.impact === "High" || x.impact === "Medium")).map((x) => ({ title: x.title, t: Date.parse(x.date), impact: x.impact, fc: x.forecast, pv: x.previous })).filter((x) => x.t > Date.now() - 36e5).sort((a, b) => a.t - b.t).slice(0, 8);
   });
 }
-module.exports = { bundle, seasonality, news, calendar };
+// Относительная сила монет к BTC за 1ч / 4ч / 24ч / 7д (по кэшу часовых свечей топ-инструментов)
+function rs() {
+  const ret = (a, k) => (a.length > k + 1 ? (a[a.length - 2].c / a[a.length - 2 - k].c - 1) * 100 : null);
+  const b = mk.cached("BTC", "1h"); if (!b) return [];
+  const W = [1, 4, 24, 168], bb = W.map((k) => ret(b, k)), rows = [];
+  for (const s of mk.universe()) {
+    if (s === "BTC") continue; const a = mk.cached(s, "1h"); if (!a) continue;
+    const v = W.map((k, i) => { const r = ret(a, k); return r == null || bb[i] == null ? null : +(r - bb[i]).toFixed(2); });
+    if (v.every((x) => x != null)) rows.push({ s, v });
+  }
+  return rows;
+}
+module.exports = { bundle, seasonality, news, calendar, rs };

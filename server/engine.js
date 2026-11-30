@@ -10,7 +10,7 @@ const ACC = new Map(), dirty = new Set(), changed = new Set(), EQH = new Map(), 
 let META = { fund: 0 }, notifier = () => {}, SNAP = {};
 const dirOf = (d) => (d === "L" ? 1 : -1);
 const price = (s) => mk.price(s);
-const DEF = () => ({ on: 1, auto: 0, min: 5, push: 0, ptrade: 1, risk: 1, maxp: 3, daily: 5, strat: { tp: 1, smc: 1, sq: 1, rr: 1 }, tf: { "15m": 1, "1h": 1, "4h": 1 } });
+const DEF = () => ({ on: 1, auto: 0, min: 5, push: 0, ptrade: 1, risk: 1, maxp: 3, daily: 5, strat: { tp: 1, smc: 1, sq: 1, rr: 1, ls: 1, ob: 1, bb: 1, vx: 1, sr: 1, dv: 1 }, tf: { "15m": 1, "1h": 1, "4h": 1 } });
 const touch = (a) => { dirty.add(a.id); changed.add(a.id); };
 const liq = (e, d, l) => e * (1 - dirOf(d) * (1 / l - 0.005));
 const upnl = (p, q) => p.m * p.l * (q / p.e - 1) * dirOf(p.d);

@@ -47,7 +47,7 @@ route("GET", "/api/sparks", async () => mk.sparks());
 route("GET", "/api/klines", async (c) => {
   needMarket(); const s = String(c.q.get("s") || "").toUpperCase(), tf = c.q.get("tf") || "1h", lim = Math.min(1000, Math.max(50, +c.q.get("limit") || 500));
   const a = await mk.klines(s, tf, lim, 10000);
-  return { k: a.map((x) => [x.t, x.o, x.h, x.l, x.c, x.v]) };
+  return { k: a.map((x) => [x.t, x.o, x.h, x.l, x.c, x.v, x.d == null ? null : x.d]) };
 });
 route("GET", "/api/depth", async (c) => {
   needMarket(); const s = String(c.q.get("s") || "").toUpperCase(); if (!mk.has(s)) throw bad("Неизвестная пара");
@@ -71,6 +71,7 @@ route("POST", "/api/password", async (c) => { eng.changePw(c.a, c.body.old, c.bo
 route("GET", "/api/equity", async (c) => ({ h: eng.eqHist(c.a.id) }));
 route("GET", "/api/leaderboard", async () => ({ list: eng.leaderboard() }));
 route("GET", "/api/analysis", async () => { needMarket(); const [b, sea] = await Promise.all([an.bundle(), an.seasonality().catch(() => null)]); return { ...b, sea }; });
+route("GET", "/api/rs", async () => { needMarket(); return { rows: an.rs() }; });
 route("GET", "/api/news", async () => { const [n, cal] = await Promise.all([an.news().catch(() => []), an.calendar().catch(() => [])]); return { news: n, cal }; });
 route("GET", "/api/push/key", async () => ({ key: push.publicKey, on: push.enabled() }));
 route("POST", "/api/push/sub", async (c) => { eng.addPush(c.a, c.body.sub); return { ok: true }; });

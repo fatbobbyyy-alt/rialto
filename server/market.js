@@ -50,7 +50,7 @@ const BN = {
   },
   async klines(s, tf, limit) {
     const r = await getJSON(`${this.base}/fapi/v1/klines?symbol=${s}USDT&interval=${this.iv[tf]}&limit=${Math.min(limit, 1500)}`);
-    return r.map((k) => ({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[7] }));
+    return r.map((k) => ({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[7], d: 2 * +k[10] - +k[7] }));
   },
   async depth(s, l = 50) { const r = await getJSON(`${this.base}/fapi/v1/depth?symbol=${s}USDT&limit=${l}`); return { bids: r.bids.map((x) => [+x[0], +x[1]]), asks: r.asks.map((x) => [+x[0], +x[1]]) }; },
   async trades(s) { const r = await getJSON(`${this.base}/fapi/v1/trades?symbol=${s}USDT&limit=30`); return r.reverse().map((x) => ({ t: x.time, p: +x.price, q: +x.qty, s: x.isBuyerMaker ? -1 : 1 })); },
