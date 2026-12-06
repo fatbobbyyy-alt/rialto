@@ -6,7 +6,7 @@ const { getJSON, sleep } = require("./util");
 const TFS = { "1m": 6e4, "5m": 3e5, "15m": 9e5, "1h": 36e5, "4h": 144e5, "1D": 864e5 };
 const M = {};            // база -> { p, mk, o, h, l, qv, fr, nf }
 const LIQ = [];          // недавние ликвидации
-let ALL = new Set(), SYMS = [], PV = null, provName = "", ready = false;
+let ALL = new Set(), SYMS = [], PV = null, provName = "", ready = false, touched = 0;
 const log = (...a) => console.log("[market]", ...a);
 const baseOf = (x) => (x && x.endsWith("USDT") && ALL.has(x.slice(0, -4)) ? x.slice(0, -4) : null);
 const ent = (s) => M[s] || (M[s] = { p: 0, mk: 0, o: 0, h: 0, l: 0, qv: 0, fr: 0, nf: 0 });
@@ -26,12 +26,25 @@ const BN = {
     const [t, p] = await Promise.all([getJSON(this.base + "/fapi/v1/ticker/24hr"), getJSON(this.base + "/fapi/v1/premiumIndex")]);
     for (const x of t) { const s = baseOf(x.symbol); if (!s) continue; const e = ent(s); e.p = +x.lastPrice; e.o = +x.openPrice; e.h = +x.highPrice; e.l = +x.lowPrice; e.qv = +x.quoteVolume; }
     for (const x of p) { const s = baseOf(x.symbol); if (!s) continue; const e = ent(s); e.mk = +x.markPrice; e.fr = +x.lastFundingRate; e.nf = +x.nextFundingTime; }
-    resort();
+    touched = Date.now(); this.last = Date.now(); resort();
   },
-  start() { this.ws(); },
+  last: 0,
+  start() {
+    this.ws();
+    // сторожевой таймер: если цены не приходили 12 секунд, сокет перезапускается, а цены берутся по REST
+    setInterval(() => {
+      if (Date.now() - this.last > 12000) {
+        log("цены не приходят, перезапуск соединения");
+        try { if (this.sock) this.sock.close(); } catch { /* ignore */ }
+        this.poll().then(() => { this.last = Date.now() - 8000; }).catch(() => {});
+      }
+    }, 6000);
+    setInterval(() => this.poll().catch(() => {}), 30000);
+  },
   ws() {
     let w;
-    try { w = new WebSocket("wss://fstream.binance.com/stream?streams=!markPrice@arr@1s/!miniTicker@arr/!forceOrder@arr"); } catch (e) { return this.fallback(); }
+    try { w = new WebSocket("wss://fstream.binance.com/stream?streams=!markPrice@arr@1s/!miniTicker@arr/!forceOrder@arr"); } catch (e) { setTimeout(() => this.ws(), 5000); return; }
+    this.sock = w;
     w.onopen = () => { this.fails = 0; log("Binance WebSocket подключён"); };
     w.onmessage = (ev) => { try { this.msg(JSON.parse(ev.data)); } catch { /* ignore */ } };
     w.onerror = () => {};
@@ -40,6 +53,7 @@ const BN = {
   fallback() { if (this.pollT) return; log("WebSocket недоступен, цены опрашиваются по REST"); this.pollT = setInterval(() => this.poll().catch(() => {}), 3000); },
   msg(m) {
     const d = m.data;
+    if (m.stream === "!miniTicker@arr" || m.stream === "!markPrice@arr@1s") { this.last = Date.now(); touched = this.last; }
     if (m.stream === "!markPrice@arr@1s") { for (const x of d) { const s = baseOf(x.s); if (!s) continue; const e = ent(s); e.mk = +x.p; e.fr = +x.r; e.nf = x.T; } }
     else if (m.stream === "!miniTicker@arr") { for (const x of d) { const s = baseOf(x.s); if (!s) continue; const e = ent(s); e.p = +x.c; e.o = +x.o; e.h = +x.h; e.l = +x.l; e.qv = +x.q; } }
     else if (m.stream === "!forceOrder@arr") {
@@ -69,7 +83,7 @@ const BY = {
     const L = r.result.list.filter((x) => /^[A-Z0-9]+USDT$/.test(x.symbol));
     ALL = new Set(L.map((x) => x.symbol.slice(0, -4)));
     for (const x of L) { const e = ent(x.symbol.slice(0, -4)); e.p = +x.lastPrice; e.mk = +x.markPrice; e.o = +x.prevPrice24h; e.h = +x.highPrice24h; e.l = +x.lowPrice24h; e.qv = +x.turnover24h; e.fr = +x.fundingRate; e.nf = +x.nextFundingTime; e.oiv = +x.openInterestValue; }
-    resort();
+    touched = Date.now(); resort();
   },
   start() { setInterval(() => this.poll().catch(() => {}), 2000); },
   async klines(s, tf, limit) {
@@ -96,6 +110,7 @@ const MOCK = {
   },
   start() {
     setInterval(() => {
+      touched = Date.now();
       for (const s of ALL) { const e = M[s], r = (Math.random() - 0.5) * 0.0012; e.p *= 1 + r; e.mk = e.p; e.h = Math.max(e.h, e.p); e.l = Math.min(e.l, e.p); e.nf = nextFunding(); }
       if (Math.random() < 0.3) { const a = [...ALL], s = a[Math.floor(Math.random() * a.length)]; LIQ.push({ t: Date.now(), s, side: Math.random() < 0.55 ? "L" : "S", usd: Math.random() * 2e6, p: M[s].p }); }
     }, 1000);
@@ -152,5 +167,5 @@ async function init() {
   if (!PV) throw new Error("нет доступа ни к одной бирже (проверьте регион Render)");
   setInterval(resort, 15000); PV.start(); ready = true;
 }
-module.exports = { TFS, M, LIQ, init, klines, cached, depth, trades, info, oiHist, lsRatio, sparkRefresh, price, mark, list, maxLev,
+module.exports = { fresh: () => Date.now() - touched < 25000, TFS, M, LIQ, init, klines, cached, depth, trades, info, oiHist, lsRatio, sparkRefresh, price, mark, list, maxLev,
   has: (s) => ALL.has(s), symbols: () => SYMS, universe: (n = cfg.UNIVERSE) => SYMS.slice(0, n), sparks: () => SPK, isReady: () => ready, provider: () => provName };

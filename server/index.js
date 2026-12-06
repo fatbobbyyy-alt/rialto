@@ -73,7 +73,8 @@ route("GET", "/api/leaderboard", async () => ({ list: eng.leaderboard() }));
 route("GET", "/api/analysis", async () => { needMarket(); const [b, sea] = await Promise.all([an.bundle(), an.seasonality().catch(() => null)]); return { ...b, sea }; });
 route("GET", "/api/rs", async () => { needMarket(); return { rows: an.rs() }; });
 route("GET", "/api/news", async () => { const [n, cal] = await Promise.all([an.news().catch(() => []), an.calendar().catch(() => [])]); return { news: n, cal }; });
-route("GET", "/api/push/key", async () => ({ key: push.publicKey, on: push.enabled() }));
+route("GET", "/api/push/key", async (c) => ({ key: push.publicKey, on: push.enabled(), devices: c.a.push.length }));
+route("POST", "/api/push/test", async (c) => push.send(c.a, { title: "Rialto", body: "Тестовое уведомление: всё работает", tag: "test", url: "/" }, () => {}));
 route("POST", "/api/push/sub", async (c) => { eng.addPush(c.a, c.body.sub); return { ok: true }; });
 route("POST", "/api/push/unsub", async (c) => { eng.delPush(c.a, c.body.endpoint); return { ok: true }; });
 
@@ -117,9 +118,12 @@ const sendTo = (id, o) => { const s = JSON.stringify(o); for (const c of clients
 eng.setNotifier((id, m) => sendTo(id, { t: "toast", m }));
 setInterval(() => { for (const c of clients) { if (!c.ws.isAlive) { c.ws.terminate(); clients.delete(c); continue; } c.ws.isAlive = false; try { c.ws.ping(); } catch { /* ignore */ } } }, 25000);
 
-let lastVer = -1;
+let lastVer = -1, feedOk = true;
 setInterval(() => {
   if (!mk.isReady()) return;
+  const ok = mk.fresh();
+  if (ok !== feedOk) { feedOk = ok; console.log("[feed]", ok ? "цены снова свежие" : "цены устарели, торговый движок приостановлен"); const s = JSON.stringify({ t: "feed", ok }); for (const c of clients) if (c.ws.readyState === 1) c.ws.send(s); }
+  if (!ok) return;
   try { eng.tick(); sig.tick(); } catch (e) { console.error("[loop]", e); }
   for (const id of eng.takeChanged()) { const a = eng.get(id); if (a) sendTo(id, { t: "acct", d: eng.pub(a) }); }
   if (sig.ver() !== lastVer) { lastVer = sig.ver(); const s = JSON.stringify({ t: "sigs" }); for (const c of clients) if (c.ws.readyState === 1) c.ws.send(s); }

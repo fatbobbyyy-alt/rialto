@@ -35,7 +35,7 @@ async function init() {
     EQH.set(id, (await R.get("rialto:eq:" + id)) || [[Date.now(), a.bal]]);
   }
   setInterval(flush, 3000);
-  setInterval(eqSnap, 30 * 60 * 1000);
+  setInterval(eqSnap, 10 * 60 * 1000);
   console.log("[engine] аккаунтов:", ACC.size);
 }
 function flush() {
@@ -46,11 +46,11 @@ function flush() {
 }
 function eqSnap() {
   if (!mk.isReady()) return;
-  for (const a of ACC.values()) { const h = EQH.get(a.id); h.push([Date.now(), +equity(a).toFixed(2)]); if (h.length > 700) h.splice(0, h.length - 700); eqDirty.add(a.id); }
+  for (const a of ACC.values()) { const h = EQH.get(a.id); h.push([Date.now(), +equity(a).toFixed(2)]); if (h.length > 1500) h.splice(0, h.length - 1500); eqDirty.add(a.id); }
 }
 const get = (id) => ACC.get(String(id).toLowerCase());
 function login(id, pw) { const a = get(id); if (!a) return null; return A.same(A.hashPw(pw, a.salt), a.hash) ? a : null; }
-const pub = (a) => ({ name: a.name, admin: a.admin, startBal: a.startBal, bal: a.bal, chosen: !!a.chosen, pos: a.pos, ord: a.ord, his: a.his.slice(0, 150), set: a.set });
+const pub = (a) => ({ fees: a.fees || 0, fund: a.fundTotal || 0, name: a.name, admin: a.admin, startBal: a.startBal, bal: a.bal, chosen: !!a.chosen, pos: a.pos, ord: a.ord, his: a.his.slice(0, 150), set: a.set });
 function evt(a, msg, kind) {
   notifier(a.id, msg);
   if (a.set.ptrade && a.push.length) push.send(a, { title: "Rialto", body: msg, tag: "trade-" + (kind || ""), url: "/" }, () => dirty.add(a.id));
@@ -80,8 +80,8 @@ async function openPos(a, o, src) {
   const n = m * l, e = await fillPx(s, d, n), fee = n * cfg.FEE_TAKER;
   if (m + fee > avail(a)) throw new Error("Недостаточно свободной маржи");
   checkLevels(a, d, e, +o.sl || 0, +o.tp || 0);
-  a.bal -= fee;
-  const p = { id: ++a.uid, s, d, e, m, l, sl: +o.sl || 0, tp: +o.tp || 0, be: +o.be || 0, bd: 0, lq: liq(e, d, l), t: Date.now(), src: src || "", sig: o.sig || 0 };
+  a.bal -= fee; a.fees = (a.fees || 0) + fee;
+  const p = { fee0: fee, id: ++a.uid, s, d, e, m, l, sl: +o.sl || 0, tp: +o.tp || 0, be: +o.be || 0, bd: 0, lq: liq(e, d, l), t: Date.now(), src: src || "", sig: o.sig || 0 };
   a.pos.push(p); touch(a);
   evt(a, `Открыта позиция: ${d === "L" ? "Long" : "Short"} ${s} ×${l} по ${fmt(e)}`, "open");
   return p;
@@ -98,8 +98,8 @@ function placeLimit(a, o) {
   a.ord.push(ord); touch(a); return ord;
 }
 function closeCore(a, p, frac, why, exit) {
-  const n = p.m * p.l * frac, pnl = n * (exit / p.e - 1) * dirOf(p.d), fee = n * cfg.FEE_TAKER, net = pnl - fee;
-  a.bal += net;
+  const n = p.m * p.l * frac, pnl = n * (exit / p.e - 1) * dirOf(p.d), fee = n * cfg.FEE_TAKER, f0 = (p.fee0 || 0) * frac, net = pnl - fee - f0;
+  a.bal += pnl - fee; a.fees = (a.fees || 0) + fee; p.fee0 = (p.fee0 || 0) - f0;
   a.his.unshift({ s: p.s, d: p.d, l: p.l, e: p.e, x: exit, p: net, why: frac < 0.999 && why === "Закрыто вручную" ? "Частичное закрытие" : why, t: Date.now(), sig: p.sig || 0, src: p.src || "" });
   if (a.his.length > 300) a.his.length = 300;
   if (frac >= 0.999) a.pos.splice(a.pos.indexOf(p), 1); else p.m *= 1 - frac;
@@ -127,8 +127,8 @@ function tickAcc(a) {
   for (const o of a.ord.slice()) {
     const q = price(o.s); if (!q) continue;
     if ((o.d === "L" && q <= o.e) || (o.d === "S" && q >= o.e)) {
-      a.ord.splice(a.ord.indexOf(o), 1); a.bal -= o.m * o.l * cfg.FEE_MAKER;
-      a.pos.push({ ...o, lq: liq(o.e, o.d, o.l), be: 0, bd: 0, t: Date.now(), src: "лимит" }); touch(a);
+      const f0 = o.m * o.l * cfg.FEE_MAKER; a.ord.splice(a.ord.indexOf(o), 1); a.bal -= f0; a.fees = (a.fees || 0) + f0;
+      a.pos.push({ ...o, fee0: f0, lq: liq(o.e, o.d, o.l), be: 0, bd: 0, t: Date.now(), src: "лимит" }); touch(a);
       evt(a, `Лимитный ордер исполнен: ${o.d === "L" ? "Long" : "Short"} ${o.s} по ${fmt(o.e)}`, "fill");
     }
   }
@@ -136,7 +136,7 @@ function tickAcc(a) {
     const q = price(p.s), k = mk.mark(p.s); if (!q) continue; const L = p.d === "L";
     if (L ? k <= p.lq : k >= p.lq) {
       a.bal -= p.m; a.pos.splice(a.pos.indexOf(p), 1);
-      a.his.unshift({ s: p.s, d: p.d, l: p.l, e: p.e, x: p.lq, p: -p.m, why: "Ликвидация", t: Date.now(), sig: p.sig || 0, src: p.src || "" }); touch(a);
+      a.his.unshift({ s: p.s, d: p.d, l: p.l, e: p.e, x: p.lq, p: -(p.m + (p.fee0 || 0)), why: "Ликвидация", t: Date.now(), sig: p.sig || 0, src: p.src || "" }); touch(a);
       evt(a, `${p.s}: ликвидация, −$${p.m.toFixed(2)}`, "liq");
     } else if (p.sl && (L ? q <= p.sl : q >= p.sl)) closeCore(a, p, 1, "Stop loss", q * (1 - dirOf(p.d) * 0.0002));
     else if (p.tp && (L ? q >= p.tp : q <= p.tp)) closeCore(a, p, 1, "Take profit", q * (1 - dirOf(p.d) * 0.0002));
@@ -195,7 +195,7 @@ function setSettings(a, b) {
 }
 function reset(a, bal) {
   bal = Math.round(+bal); if (!(bal >= 10000 && bal <= 100000)) throw new Error("Баланс от 10 000 до 100 000");
-  a.startBal = a.bal = bal; a.pos = []; a.ord = []; a.his = []; a.chosen = true; EQH.set(a.id, [[Date.now(), bal]]); eqDirty.add(a.id); touch(a);
+  a.startBal = a.bal = bal; a.fees = 0; a.fundTotal = 0; a.pos = []; a.ord = []; a.his = []; a.chosen = true; EQH.set(a.id, [[Date.now(), bal]]); eqDirty.add(a.id); touch(a);
 }
 function changePw(a, oldPw, newPw) {
   if (!A.same(A.hashPw(oldPw, a.salt), a.hash)) throw new Error("Текущий пароль неверен");
