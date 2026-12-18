@@ -1,12 +1,12 @@
 "use strict";
-// Рыночные данные: Binance Futures (WebSocket + REST), запасной вариант Bybit, режим mock для проверки без интернета.
+// Рыночные данные: Binance Futures (WebSocket + REST), автоматический запасной вариант Bybit, режим mock для проверки без интернета.
 const cfg = require("./config");
 const { getJSON, sleep } = require("./util");
 
 const TFS = { "1m": 6e4, "5m": 3e5, "15m": 9e5, "1h": 36e5, "4h": 144e5, "1D": 864e5 };
 const M = {};            // база -> { p, mk, o, h, l, qv, fr, nf }
 const LIQ = [];          // недавние ликвидации
-let ALL = new Set(), SYMS = [], PV = null, provName = "", ready = false, touched = 0;
+let ALL = new Set(), SYMS = [], PV = null, provName = "", ready = false, touched = 0, switching = false;
 const log = (...a) => console.log("[market]", ...a);
 const baseOf = (x) => (x && x.endsWith("USDT") && ALL.has(x.slice(0, -4)) ? x.slice(0, -4) : null);
 const ent = (s) => M[s] || (M[s] = { p: 0, mk: 0, o: 0, h: 0, l: 0, qv: 0, fr: 0, nf: 0 });
@@ -15,7 +15,7 @@ const nextFunding = () => { const n = new Date(), h = Math.floor(n.getUTCHours()
 
 /* ---------- Binance ---------- */
 const BN = {
-  name: "binance", base: "https://fapi.binance.com", fails: 0, pollT: null,
+  name: "binance", base: "https://fapi.binance.com", fails: 0, last: 0, sock: null, cAt: 0, dead: false, timers: [], restOn: 0,
   iv: { "1m": "1m", "5m": "5m", "15m": "15m", "1h": "1h", "4h": "4h", "1D": "1d" },
   async init() {
     const ex = await getJSON(this.base + "/fapi/v1/exchangeInfo");
@@ -26,31 +26,41 @@ const BN = {
     const [t, p] = await Promise.all([getJSON(this.base + "/fapi/v1/ticker/24hr"), getJSON(this.base + "/fapi/v1/premiumIndex")]);
     for (const x of t) { const s = baseOf(x.symbol); if (!s) continue; const e = ent(s); e.p = +x.lastPrice; e.o = +x.openPrice; e.h = +x.highPrice; e.l = +x.lowPrice; e.qv = +x.quoteVolume; }
     for (const x of p) { const s = baseOf(x.symbol); if (!s) continue; const e = ent(s); e.mk = +x.markPrice; e.fr = +x.lastFundingRate; e.nf = +x.nextFundingTime; }
-    touched = Date.now(); this.last = Date.now(); resort();
+    touched = Date.now(); resort();
   },
-  last: 0,
   start() {
-    this.ws();
-    // сторожевой таймер: если цены не приходили 12 секунд, сокет перезапускается, а цены берутся по REST
-    setInterval(() => {
-      if (Date.now() - this.last > 12000) {
-        log("цены не приходят, перезапуск соединения");
-        try { if (this.sock) this.sock.close(); } catch { /* ignore */ }
-        this.poll().then(() => { this.last = Date.now() - 8000; }).catch(() => {});
-      }
-    }, 6000);
-    setInterval(() => this.poll().catch(() => {}), 30000);
+    this.dead = false; this.last = Date.now(); this.ws();
+    // Сторожевой таймер. Сокет считается зависшим, только если он открыт и молчит 20 с, или не открылся за 25 с.
+    // Сразу после перезапуска у нового сокета есть время подключиться (раньше он закрывался раньше, чем успевал).
+    this.timers.push(setInterval(() => this.watch(), 5000), setInterval(() => this.poll().catch(() => {}), 60000));
+  },
+  stop() { this.dead = true; this.timers.forEach(clearInterval); this.timers = []; try { if (this.sock) this.sock.close(); } catch { /* ignore */ } this.sock = null; },
+  watch() {
+    if (this.dead) return;
+    const n = Date.now(), s = this.sock;
+    if (!s) this.ws();
+    else if (s.readyState === 1 && n - this.last > 20000) { log("сокет открыт, но данных нет 20 с: переподключение"); this.reset(); }
+    else if (s.readyState === 0 && n - this.cAt > 25000) { log("подключение не завершилось за 25 с: повтор"); this.reset(); }
+    // пока сокет не восстановился, цены обновляются по REST (не чаще раза в 10 с)
+    if (n - this.last > 15000 && n - this.restOn > 10000) { this.restOn = n; this.poll().catch((e) => log("REST:", e.message)); }
+  },
+  reset() {
+    this.fails++; const s = this.sock; this.sock = null;
+    try { if (s) s.close(); } catch { /* ignore */ }
+    this.last = Date.now(); // новый сокет получает время на подключение
+    if (this.fails >= 6) failover();
+    else setTimeout(() => this.ws(), Math.min(15000, 1000 * this.fails));
   },
   ws() {
+    if (this.sock || this.dead) return;
     let w;
-    try { w = new WebSocket("wss://fstream.binance.com/stream?streams=!markPrice@arr@1s/!miniTicker@arr/!forceOrder@arr"); } catch (e) { setTimeout(() => this.ws(), 5000); return; }
-    this.sock = w;
-    w.onopen = () => { this.fails = 0; log("Binance WebSocket подключён"); };
+    try { w = new WebSocket("wss://fstream.binance.com/stream?streams=!markPrice@arr@1s/!miniTicker@arr/!forceOrder@arr"); } catch (e) { this.fails++; setTimeout(() => this.ws(), 5000); return; }
+    this.sock = w; this.cAt = Date.now();
+    w.onopen = () => { this.fails = 0; this.last = Date.now(); log("Binance WebSocket подключён"); };
     w.onmessage = (ev) => { try { this.msg(JSON.parse(ev.data)); } catch { /* ignore */ } };
     w.onerror = () => {};
-    w.onclose = () => { this.fails++; if (this.fails >= 3) this.fallback(); setTimeout(() => this.ws(), Math.min(30000, 1500 * this.fails)); };
+    w.onclose = () => { if (this.sock === w) { this.sock = null; if (!this.dead) { this.fails++; if (this.fails >= 6) failover(); else setTimeout(() => this.ws(), Math.min(15000, 1000 * this.fails)); } } };
   },
-  fallback() { if (this.pollT) return; log("WebSocket недоступен, цены опрашиваются по REST"); this.pollT = setInterval(() => this.poll().catch(() => {}), 3000); },
   msg(m) {
     const d = m.data;
     if (m.stream === "!miniTicker@arr" || m.stream === "!markPrice@arr@1s") { this.last = Date.now(); touched = this.last; }
@@ -75,7 +85,7 @@ const BN = {
 
 /* ---------- Bybit ---------- */
 const BY = {
-  name: "bybit", base: "https://api.bybit.com",
+  name: "bybit", base: "https://api.bybit.com", timers: [],
   iv: { "1m": "1", "5m": "5", "15m": "15", "1h": "60", "4h": "240", "1D": "D" },
   async init() { await this.poll(); },
   async poll() {
@@ -85,7 +95,7 @@ const BY = {
     for (const x of L) { const e = ent(x.symbol.slice(0, -4)); e.p = +x.lastPrice; e.mk = +x.markPrice; e.o = +x.prevPrice24h; e.h = +x.highPrice24h; e.l = +x.lowPrice24h; e.qv = +x.turnover24h; e.fr = +x.fundingRate; e.nf = +x.nextFundingTime; e.oiv = +x.openInterestValue; }
     touched = Date.now(); resort();
   },
-  start() { setInterval(() => this.poll().catch(() => {}), 2000); },
+  start() { this.timers.push(setInterval(() => this.poll().catch((e) => log("Bybit REST:", e.message)), 2000)); },
   async klines(s, tf, limit) {
     const r = await getJSON(`${this.base}/v5/market/kline?category=linear&symbol=${s}USDT&interval=${this.iv[tf]}&limit=${Math.min(limit, 1000)}`);
     return r.result.list.slice().reverse().map((k) => ({ t: +k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[6] }));
@@ -96,6 +106,18 @@ const BY = {
   async ls(s) { const r = await getJSON(`${this.base}/v5/market/account-ratio?category=linear&symbol=${s}USDT&period=1h&limit=1`); const x = r.result.list[0]; return x ? { long: +x.buyRatio, short: +x.sellRatio } : null; },
   async oiHist(s) { const r = await getJSON(`${this.base}/v5/market/open-interest?category=linear&symbol=${s}USDT&intervalTime=1h&limit=168`); const p = M[s] ? M[s].p : 1; return r.result.list.slice().reverse().map((x) => [+x.timestamp, +x.openInterest * p]); },
 };
+
+// Автоматическое переключение с Binance на Bybit, если сокет Binance не удаётся поднять 6 попыток подряд
+async function failover() {
+  if (switching || PV !== BN || cfg.PROVIDER === "binance") { if (PV === BN && cfg.PROVIDER === "binance") { BN.fails = 0; setTimeout(() => BN.ws(), 15000); } return; }
+  switching = true;
+  try {
+    log("Binance недоступен, переключение на Bybit"); BN.stop();
+    await BY.init(); PV = BY; provName = "bybit"; BY.start(); log("источник данных: bybit | инструментов:", ALL.size);
+  } catch (e) {
+    log("Bybit тоже недоступен:", e.message, "| возвращаемся к Binance"); BN.fails = 0; try { await BN.init(); BN.start(); } catch { setTimeout(() => { BN.fails = 0; BN.start(); }, 30000); }
+  } finally { switching = false; }
+}
 
 /* ---------- Mock (только для проверки без интернета) ---------- */
 const mulberry = (a) => () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };

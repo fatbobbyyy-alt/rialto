@@ -1,11 +1,11 @@
 "use strict";
-// Бот сигналов v2: 6 трендовых стратегий (1h/4h), фильтр старших ТФ, комиссии и проскальзывание учтены в R.
+// Бот сигналов v2: 3 трендовых стратегий (1h/4h), фильтр старших ТФ, комиссии и проскальзывание учтены в R.
 const mk = require("./market");
 const R = require("./redis");
 const { sleep } = require("./util");
 
 const TFS = mk.TFS;
-const STR = { tp: "Trend Pullback", ob: "Trend Breakout", sq: "Volatility Squeeze", smc: "SMC Retest", ls: "Liquidity Sweep", bb: "RS Leader" };
+const STR = { tp: "Trend Pullback", ob: "Trend Breakout", smc: "SMC Retest" };
 const HTF = { "15m": ["1h", "4h"], "1h": ["4h", "1D"], "4h": ["1D", "1D"] };
 const SIGTF = ["1h", "4h"], SCAN_TF = ["1D", "4h", "1h"];
 const COST = 0.0012; // 2 × taker 0.05% + проскальзывание ≈ 0.12% от цены входа
@@ -120,16 +120,6 @@ function cands(s, tf, a, i) {
   if (up && tr > 0 && c.c > hh && c.c > c.o && vr > 1.2 && c.c - hh < 1.2 * at && rs < 75) { const q = 2.2 * at; mkS("ob", "L", c.c - q, 1.3, rs > 55 ? 1 : 0.5, false, c.c + q, c.c + 3 * q); }
   if (dn && tr < 0 && c.c < ll && c.c < c.o && vr > 1.3 && hh && ll - c.c < 1.2 * at && rs > 25) { const q = 2.2 * at; mkS("ob", "S", c.c + q, 1.3, rs < 45 ? 1 : 0.5, false, c.c - q, c.c - 3 * q); }
 
-  // 3. Volatility Squeeze: сжатие Bollinger в нижних 20% за 100 свечей, расширяющая свеча на объёме, старшие ТФ не против
-  if (i >= 125) {
-    const w = (k) => I.bw[k] / I.sma[k], ws = []; for (let k = i - 100; k < i; k++) ws.push(w(k)); ws.sort((x, y) => x - y);
-    let mw = 1e9; for (let k = i - 12; k < i; k++) mw = Math.min(mw, w(k));
-    if (mw <= ws[20] && Math.abs(c.c - c.o) > 0.9 * at && vr > 1.3) {
-      if (c.c > hh && c.c > c.o && T[0] >= 0 && T[1] >= 0) mkS("sq", "L", Math.min(I.sma[i], c.c - 1.2 * at), 1.3, rs > 55 && rs < 78 ? 1 : 0.4, false);
-      if (c.c < ll && c.c < c.o && T[0] <= 0 && T[1] <= 0) mkS("sq", "S", Math.max(I.sma[i], c.c + 1.2 * at), 1.3, rs < 45 && rs > 22 ? 1 : 0.4, false);
-    }
-  }
-
   // 4. SMC Retest: слом структуры (BOS) + возврат в order block, только по тренду старших ТФ
   for (const L of [1, -1]) {
     if (L > 0 ? !up : !dn) continue;
@@ -139,16 +129,6 @@ function cands(s, tf, a, i) {
     if (L < 0 && c.h >= o.l && c.c <= o.h && c.c < c.o && i - b.j >= 2) mkS("smc", "S", o.h + at * 0.15, (c.h >= (o.l + o.h) / 2 ? 1.2 : 0.7) + (fv ? 0.3 : 0), rs > 35 && rs < 62 ? 1 : 0.4, b.sw);
   }
 
-  // 5. Liquidity Sweep: снятие экстремума 20 свечей и возврат, только по тренду (покупка проливов в росте)
-  if (T[0] > 0 && c.l < ll && c.c > ll && c.c > c.o && vr > 1.3 && dl(c) >= 0) fx("ls", "L", c.l - at * 0.1, 1.4, rs < 45 ? 1 : 0.5, true);
-  if (T[0] < 0 && T[1] < 0 && c.h > hh && c.c < hh && c.c < c.o && vr > 1.3 && dl(c) <= 0) fx("ls", "S", c.h + at * 0.1, 1.4, rs > 55 ? 1 : 0.5, true);
-
-  // 6. RS Leader: откат к EMA20 у монеты, опережающей (или отстающей от) BTC; тренд BTC не против
-  const q = rsOf(s, tc);
-  if (q) {
-    if (q.d > 1.5 && q.w > 0 && q.bt >= 0 && tr > 0 && c.l <= e20 * 1.002 && c.c > e20 && c.c > c.o) mkS("bb", "L", Math.min(lo4, e50) - at * 0.15, 1.4, 1, false);
-    if (q.d < -1.5 && q.w < 0 && q.bt <= 0 && tr < 0 && c.h >= e20 * 0.998 && c.c < e20 && c.c < c.o) mkS("bb", "S", Math.max(hi4, e50) + at * 0.15, 1.4, 1, false);
-  }
   return out;
 }
 
